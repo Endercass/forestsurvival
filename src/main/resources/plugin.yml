@@ -1,0 +1,7 @@
+name: ForestSurvival
+version: '1.0-SNAPSHOT'
+main: shop.betterthanrealms.forestsurvival.ForestSurvival
+api-version: '1.21'
+authors: [ Endercass <contact@endercass.me> ]
+description: 99 nights in the forest
+website: betterthanrealms.shop
