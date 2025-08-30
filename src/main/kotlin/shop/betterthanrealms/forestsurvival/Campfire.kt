@@ -37,6 +37,8 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
 
     val armorStand: ArmorStand
 
+    var cookingPot: CookingPot? = null
+
     val eventListener = object : Listener {
         @EventHandler
         fun onEntityDeath(event: org.bukkit.event.entity.EntityDeathEvent) {
@@ -53,6 +55,26 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
             if (event.block.location == pos) {
                 event.isCancelled = true
                 player.sendMessage("You cannot break the campfire!")
+            }
+        }
+
+        @EventHandler
+        fun onPlayerPlace(event: org.bukkit.event.block.BlockPlaceEvent) {
+            if (event.block.location.distance(pos) < radius && event.block.location.x != pos.x && event.block.location.z != pos.z) {
+                if (event.block.type == Material.CAULDRON) {
+                    if (cookingPot == null) {
+                        event.isCancelled = true
+
+                        event.block.type = Material.AIR
+                        event.itemInHand.amount -= 1
+
+                        object : BukkitRunnable() {
+                            override fun run() {
+                                cookingPot = CookingPot(this@Campfire, event.block.location, plugin)
+                            }
+                        }.runTaskLater(plugin, 1L)
+                    }
+                }
             }
         }
 
