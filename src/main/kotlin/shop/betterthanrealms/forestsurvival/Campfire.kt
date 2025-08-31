@@ -5,8 +5,10 @@ import net.kyori.adventure.text.format.TextColor
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.Particle
+import org.bukkit.TreeType
 import org.bukkit.attribute.Attribute
 import org.bukkit.block.data.type.Campfire
+import org.bukkit.block.data.type.Sapling
 import org.bukkit.entity.ArmorStand
 import org.bukkit.entity.EntityType
 import org.bukkit.event.EventHandler
@@ -37,7 +39,32 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
 
     val armorStand: ArmorStand
 
-    var cookingPot: CookingPot? = null
+    var cookingPot: CookingPotBlock? = null
+
+    fun createAcceleratedSaplingGrowthTask(location: Location): BukkitRunnable = object : BukkitRunnable() {
+        var stages = 100
+        override fun run() {
+            if (stages <= 0) {
+                location.block.type = Material.AIR
+                location.world.generateTree(location, rng, TreeType.TREE)
+                cancel()
+                return
+            }
+
+            if (location.block.type != Material.OAK_SAPLING) {
+                cancel()
+                return
+            }
+
+            // reset built-in sapling growth timer
+            val saplingData = location.block.blockData as Sapling
+            saplingData.stage = 0
+            location.block.blockData = saplingData
+            stages--
+
+            stages -= (level * rng.nextDouble()).toInt()
+        }
+    }
 
     val eventListener = object : Listener {
         @EventHandler
@@ -52,27 +79,131 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
         @EventHandler
         fun onPlayerBreak(event: BlockBreakEvent) {
             val player = event.player
-            if (event.block.location == pos) {
+            if (event.block == pos.block) {
                 event.isCancelled = true
-                player.sendMessage("You cannot break the campfire!")
+                player.sendActionBar(Component.text("You cannot break the campfire!").color(TextColor.color(0xFF0000)))
             }
+            if (event.block.location.blockY < pos.blockY - 1) {
+                event.isCancelled = true
+                player.sendActionBar(
+                    Component.text("You cannot dig below the campfire!").color(TextColor.color(0xFF0000))
+                )
+            }
+            when (event.block.type) {
+                Material.POPPY, Material.DANDELION, Material.AZURE_BLUET, Material.OXEYE_DAISY,
+                Material.SHORT_GRASS, Material.LILY_OF_THE_VALLEY, Material.CORNFLOWER, Material.OAK_LOG, Material.OAK_PLANKS, Material.OAK_SAPLING, Material.IRON_BARS -> {
+                }
+
+                else -> {
+                    event.isCancelled = true
+                }
+            }
+
+            when (event.block.location.distance(pos)) {
+                in 0.0..2.0 -> {
+                    event.isCancelled = true
+                    player.sendActionBar {
+                        Component.text("You cannot break blocks this close to the campfire!").color(
+                            TextColor.color(0xFF0000)
+                        )
+                    }
+                }
+
+                in 2.0..radius.toDouble() -> {
+                }
+
+                else -> {
+                    if (event.block.type == Material.OAK_LOG) {
+                        event.isCancelled = true
+                        val baseY = pos.blockY - 1
+                        for (y in baseY..baseY + 20) {
+                            for (x in -5..5) {
+                                for (z in -5..5) {
+                                    val block = event.block.world.getBlockAt(
+                                        event.block.location.blockX + x,
+                                        y,
+                                        event.block.location.blockZ + z
+                                    )
+                                    if (block.type == Material.OAK_LOG || block.type == Material.OAK_LEAVES) {
+                                        block.type = Material.AIR
+                                    }
+                                }
+                            }
+                        }
+
+                        event.block.world.dropItemNaturally(event.block.location, ItemStack.of(Material.OAK_LOG, 5))
+                        if (rng.nextDouble() < 0.5) {
+                            event.block.world.dropItemNaturally(
+                                event.block.location,
+                                ItemStack.of(Material.OAK_SAPLING, if (level >= 4) 2 else 1)
+                            )
+                        }
+                    }
+                }
+            }
+
         }
 
         @EventHandler
         fun onPlayerPlace(event: org.bukkit.event.block.BlockPlaceEvent) {
-            if (event.block.location.distance(pos) < radius && event.block.location.x != pos.x && event.block.location.z != pos.z) {
-                if (event.block.type == Material.CAULDRON) {
-                    if (cookingPot == null) {
-                        event.isCancelled = true
+            when (event.block.location.distance(pos)) {
+                in 0.0..2.0 -> {
+                    event.isCancelled = true
+                    event.player.sendActionBar {
+                        Component.text("You cannot place blocks this close to the campfire!").color(
+                            TextColor.color(0xFF0000)
+                        )
+                    }
+                }
 
-                        event.block.type = Material.AIR
-                        event.itemInHand.amount -= 1
+                in 2.0..radius.toDouble() -> {
+                    when (event.block.type) {
+                        Material.CAULDRON -> {
+                            event.isCancelled = true
 
-                        object : BukkitRunnable() {
-                            override fun run() {
-                                cookingPot = CookingPot(this@Campfire, event.block.location, plugin)
+                            if (cookingPot == null) {
+                                event.block.type = Material.AIR
+                                event.itemInHand.amount -= 1
+
+                                object : BukkitRunnable() {
+                                    override fun run() {
+                                        cookingPot = CookingPotBlock(this@Campfire, event.block.location, plugin)
+                                    }
+                                }.runTaskLater(plugin, 1L)
+                            } else {
+                                event.player.sendActionBar {
+                                    Component.text("There is already a cooking pot!").color(TextColor.color(0xFF0000))
+                                }
                             }
-                        }.runTaskLater(plugin, 1L)
+                        }
+
+                        Material.OAK_SAPLING -> {
+                            createAcceleratedSaplingGrowthTask(event.block.location).runTaskTimer(plugin, 0L, 20L)
+                        }
+
+                        Material.NOTE_BLOCK -> {
+                            OldRadioBlock(event.block.location, plugin)
+                        }
+
+                        else -> {
+                            // allow placing other blocks
+                        }
+                    }
+                }
+
+                else -> when (event.block.type) {
+                    Material.OAK_SAPLING -> {
+                        createAcceleratedSaplingGrowthTask(event.block.location).runTaskTimer(plugin, 0L, 20L)
+                    }
+
+                    else -> {
+                        event.isCancelled = true
+                        event.player.sendActionBar {
+                            Component.text("You cannot build in the woods! You are free to build within $radius blocks of the campfire.")
+                                .color(
+                                    TextColor.color(0xFF0000)
+                                )
+                        }
                     }
                 }
             }
@@ -95,9 +226,7 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
             val player = event.player
             val item = event.item
             if (item != null && event.action == org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK) {
-                val targetBlock = event.clickedBlock
-                if (targetBlock != null && targetBlock.location == pos) {
-
+                if (event.clickedBlock == pos.block) {
                     if (!fuelScores.containsKey(item.type)) {
                         return
                     }
@@ -116,7 +245,7 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
                         return
                     }
                     if (item.type == Material.LAVA_BUCKET) {
-                        player.inventory.addItem(ItemStack(Material.BUCKET))
+                        player.inventory.addItem(ItemStack.of(Material.BUCKET))
                     }
                     item.amount = 0
 
@@ -231,24 +360,93 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
         }
     }
 
-    init {
-        val nearbyEntities = pos.getNearbyEntities(2.0, 2.0, 2.0).filter { entity ->
-            entity is ArmorStand && entity.isMarker
-        }
-        if (nearbyEntities.isNotEmpty()) {
-            armorStand = nearbyEntities.first() as ArmorStand
-        } else {
-            armorStand = pos.world.spawnEntity(
-                pos.add(0.5, 1.0, 0.5),
-                EntityType.ARMOR_STAND
-            ) as ArmorStand
-            armorStand.isVisible = false
-            armorStand.isMarker = true
-            armorStand.setGravity(false)
-            armorStand.isCustomNameVisible = true
-        }
+    fun createGrowTreeTask(positions: List<Location>): BukkitRunnable = object : BukkitRunnable() {
+        var index = 0
+        override fun run() {
+            if (index >= positions.size) {
+                plugin.logger.info("Finished growing trees.")
+                cancel()
+                return
+            }
 
+            val treePos = positions[index]
+            treePos.world.generateTree(treePos, rng, TreeType.BIG_TREE)
+            index++
+        }
+    }
+
+    init {
+        pos.world.loadChunk(pos.blockX shr 4, pos.blockZ shr 4)
+        pos.world.entities.filter { it is ArmorStand }
+            .forEach { it.remove() }
+
+        armorStand = pos.world.spawnEntity(
+            pos.clone().add(0.5, 2.0, 0.5),
+            EntityType.ARMOR_STAND
+        ) as ArmorStand
+        armorStand.isVisible = false
+        armorStand.isMarker = true
+        armorStand.setGravity(false)
+        armorStand.isCustomNameVisible = true
+
+        val treePositions = mutableListOf<Location>()
+
+        for (x in -128..128) {
+            for (z in -128..128) {
+                for (y in 0..20) {
+                    val block = pos.clone().add(x.toDouble(), y.toDouble(), z.toDouble()).block
+                    block.type = Material.AIR
+
+                    when (block.type) {
+                        Material.OAK_LEAVES, Material.OAK_LOG -> {
+                        }
+
+                        else -> {
+                        }
+                    }
+                }
+                val floor = pos.clone().add(x.toDouble(), -1.0, z.toDouble()).block
+                floor.type = Material.GRASS_BLOCK
+                if (rng.nextDouble() < 0.02) {
+                    val decorationBlock = pos.clone().add(x.toDouble(), 0.0, z.toDouble()).block
+                    if (decorationBlock.location.distance(pos) < 17.0 || treePositions.any { it.distance(decorationBlock.location) < 10.0 }) {
+                        continue
+                    }
+
+                    if (decorationBlock.type != Material.CAMPFIRE) {
+                        val decorationType = when (rng.nextInt(9)) {
+                            0 -> Material.POPPY
+                            1 -> Material.DANDELION
+                            2 -> Material.AZURE_BLUET
+                            3 -> Material.OXEYE_DAISY
+                            4 -> Material.SHORT_GRASS
+                            5 -> Material.LILY_OF_THE_VALLEY
+                            6 -> Material.OAK_SAPLING
+                            7 -> Material.NOTE_BLOCK
+                            else -> Material.CORNFLOWER
+                        }
+
+                        when (decorationType) {
+                            Material.OAK_SAPLING -> {
+                                treePositions.add(decorationBlock.location)
+                            }
+
+                            Material.NOTE_BLOCK -> {
+                                OldRadioBlock(decorationBlock.location, plugin)
+                            }
+
+                            else -> {
+                                decorationBlock.type = decorationType
+                            }
+                        }
+                    }
+                }
+            }
+        }
         pos.block.type = Material.CAMPFIRE
+
+        pos.clone().add(0.0, 0.0, 5.0).block.type = Material.CRAFTING_TABLE
+        pos.clone().add(1.0, 0.0, 5.0).block.type = Material.CHEST
 
         score = 0
         level = 1
@@ -257,6 +455,7 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
         decayTask.runTaskTimer(plugin, 0L, 600L)
         lightningTask.runTaskTimer(plugin, 0L, 200L)
         particleCircleTask.runTaskTimer(plugin, 0L, 2L)
+        createGrowTreeTask(treePositions).runTaskTimer(plugin, 0L, 1L)
     }
 
     fun update() {
@@ -270,8 +469,7 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
     }
 
     val fuelScores = mapOf(
-        Material.COAL to 5,
-        Material.CHARCOAL to 5,
+        Material.OAK_LOG to 2,
         Material.LAVA_BUCKET to 50,
         Material.FLINT_AND_STEEL to 10,
     )

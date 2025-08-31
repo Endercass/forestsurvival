@@ -1,9 +1,5 @@
 package shop.betterthanrealms.forestsurvival
 
-import io.papermc.paper.datacomponent.DataComponentTypes
-import io.papermc.paper.datacomponent.item.FoodProperties
-import net.kyori.adventure.text.Component
-import net.kyori.adventure.text.format.TextColor
 import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.block.data.type.TrapDoor
@@ -12,12 +8,12 @@ import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
 import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.player.PlayerInteractEvent
-import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.java.JavaPlugin
 import org.bukkit.scheduler.BukkitRunnable
+import shop.betterthanrealms.forestsurvival.item.Stew
 
 
-class CookingPot(
+class CookingPotBlock(
     val campfire: Campfire, val pos: Location, val plugin: JavaPlugin
 ) {
     val allowedFoods = listOf(
@@ -113,26 +109,15 @@ class CookingPot(
     fun createCookTask(): BukkitRunnable = object : BukkitRunnable() {
         override fun run() {
             if (state == CookingPotState.COOKING) {
-                val soup = ItemStack(Material.MUSHROOM_STEW)
+                if (contents.any { it == null }) {
+                    state = CookingPotState.EMPTY
+                    return
+                }
 
-                soup.setData(DataComponentTypes.FOOD, FoodProperties.food().saturation(0f).nutrition(10).build())
-                soup.lore(
-                    listOf(
-                        Component.text("A stew made from:").color(
-                            TextColor.color(0xFFAA00)
-                        )
-                    ).plus(
-                        contents.map {
-                            Component.text("- ${it.toString().lowercase().replace("_", " ").replace("cooked", "")}")
-                                .color(
-                                    TextColor.color(0xAAAAAA)
-                                )
-                        })
-                )
-
+                @Suppress("UNCHECKED_CAST")
                 cauldron.world.dropItemNaturally(
                     cauldron.location.add(0.5, 1.0, 0.5),
-                    soup
+                    Stew(contents as Array<Material>)
                 )
 
                 for (i in contents.indices) {
@@ -166,7 +151,7 @@ class CookingPot(
     }
 
     init {
-        
+
         cauldron.type = Material.WATER_CAULDRON
         lid.type = Material.IRON_TRAPDOOR
 
