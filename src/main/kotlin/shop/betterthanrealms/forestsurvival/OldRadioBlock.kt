@@ -97,6 +97,8 @@ class OldRadioBlock(val pos: Location, val plugin: JavaPlugin) {
             }
             // @formatter:on
 
+            pos.world.spawnParticle(org.bukkit.Particle.NOTE, pos.clone().add(0.5, 1.2, 0.5), 1, 0.0, 0.0, 0.0, 0.0)
+
             tick++
             if (tick > (song.data.size - 1) || pos.block.type != org.bukkit.Material.NOTE_BLOCK) {
                 this.cancel()

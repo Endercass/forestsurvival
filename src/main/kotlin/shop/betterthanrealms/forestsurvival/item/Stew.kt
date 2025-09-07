@@ -10,7 +10,7 @@ import org.bukkit.NamespacedKey
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
 
-class Stew(foods: Array<Material>) :
+class Stew(foods: Array<String>) :
     CustomItem(
         Material.MUSHROOM_STEW, Component.text("Stew").color(
             TextColor.color(
@@ -32,10 +32,7 @@ class Stew(foods: Array<Material>) :
                 ) +
                         foods.map { type ->
                             Component.text(
-                                " - ${
-                                    type.name.replace('_', ' ').lowercase().split(' ')
-                                        .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-                                }"
+                                " - $type"
                             ).color(
                                 TextColor.color(
                                     0xD2B48C
@@ -43,8 +40,8 @@ class Stew(foods: Array<Material>) :
                             ).decoration(TextDecoration.ITALIC, false)
                         }
             )
-            setData(DataComponentTypes.FOOD, FoodProperties.food().saturation(0.0f).nutrition(10).build())
         }
+        setData(DataComponentTypes.FOOD, FoodProperties.food().saturation(0.0f).nutrition(10).build())
     }
 
     companion object {

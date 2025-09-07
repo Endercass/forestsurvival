@@ -1,16 +1,17 @@
 package shop.betterthanrealms.forestsurvival
 
+import com.destroystokyo.paper.event.entity.EntityPathfindEvent
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextColor
-import org.bukkit.Location
-import org.bukkit.Material
-import org.bukkit.Particle
-import org.bukkit.TreeType
+import org.bukkit.*
 import org.bukkit.attribute.Attribute
+import org.bukkit.block.Chest
 import org.bukkit.block.data.type.Campfire
 import org.bukkit.block.data.type.Sapling
 import org.bukkit.entity.ArmorStand
 import org.bukkit.entity.EntityType
+import org.bukkit.entity.Player
+import org.bukkit.entity.Wolf
 import org.bukkit.event.EventHandler
 import org.bukkit.event.Listener
 import org.bukkit.event.block.BlockBreakEvent
@@ -19,13 +20,20 @@ import org.bukkit.event.weather.WeatherChangeEvent
 import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.java.JavaPlugin
 import org.bukkit.scheduler.BukkitRunnable
+import shop.betterthanrealms.forestsurvival.item.RawMeat
+import shop.betterthanrealms.forestsurvival.item.WolfPelt
+import kotlin.math.absoluteValue
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
 
 class Campfire(val pos: Location, val plugin: JavaPlugin) {
     var score: Int = 0
         set(value) {
             field = value.coerceIn(0, 100)
+            if (!started && field > 0) {
+                started = true
+            }
             update()
         }
     var level: Int = 1
@@ -34,12 +42,12 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
             update()
         }
 
+    var started: Boolean = false
+
     val radius: Int
         get() = if (score == 0) 0 else level * 2 + 5
 
     val armorStand: ArmorStand
-
-    var cookingPot: CookingPotBlock? = null
 
     fun createAcceleratedSaplingGrowthTask(location: Location): BukkitRunnable = object : BukkitRunnable() {
         var stages = 100
@@ -73,6 +81,12 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
                 event.isCancelled = true
                 armorStand.health = armorStand.getAttribute(Attribute.MAX_HEALTH)!!.value
                 plugin.server.consoleSender.sendMessage(Component.text("You cannot kill the campfire!"))
+            } else if (event.entity is Wolf) {
+                event.drops.clear()
+                event.drops.add(RawMeat(rng.nextInt(1, 2), "Wolf"))
+                if (rng.nextDouble() < 0.25) {
+                    event.drops.add(WolfPelt(1))
+                }
             }
         }
 
@@ -91,7 +105,7 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
             }
             when (event.block.type) {
                 Material.POPPY, Material.DANDELION, Material.AZURE_BLUET, Material.OXEYE_DAISY,
-                Material.SHORT_GRASS, Material.LILY_OF_THE_VALLEY, Material.CORNFLOWER, Material.OAK_LOG, Material.OAK_PLANKS, Material.OAK_SAPLING, Material.IRON_BARS -> {
+                Material.SHORT_GRASS, Material.LILY_OF_THE_VALLEY, Material.CORNFLOWER, Material.OAK_LOG, Material.OAK_LEAVES, Material.OAK_PLANKS, Material.OAK_SAPLING, Material.IRON_BARS -> {
                 }
 
                 else -> {
@@ -113,32 +127,7 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
                 }
 
                 else -> {
-                    if (event.block.type == Material.OAK_LOG) {
-                        event.isCancelled = true
-                        val baseY = pos.blockY - 1
-                        for (y in baseY..baseY + 20) {
-                            for (x in -5..5) {
-                                for (z in -5..5) {
-                                    val block = event.block.world.getBlockAt(
-                                        event.block.location.blockX + x,
-                                        y,
-                                        event.block.location.blockZ + z
-                                    )
-                                    if (block.type == Material.OAK_LOG || block.type == Material.OAK_LEAVES) {
-                                        block.type = Material.AIR
-                                    }
-                                }
-                            }
-                        }
 
-                        event.block.world.dropItemNaturally(event.block.location, ItemStack.of(Material.OAK_LOG, 5))
-                        if (rng.nextDouble() < 0.5) {
-                            event.block.world.dropItemNaturally(
-                                event.block.location,
-                                ItemStack.of(Material.OAK_SAPLING, if (level >= 4) 2 else 1)
-                            )
-                        }
-                    }
                 }
             }
 
@@ -161,20 +150,14 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
                         Material.CAULDRON -> {
                             event.isCancelled = true
 
-                            if (cookingPot == null) {
-                                event.block.type = Material.AIR
-                                event.itemInHand.amount -= 1
+                            event.block.type = Material.AIR
+                            event.itemInHand.amount -= 1
 
-                                object : BukkitRunnable() {
-                                    override fun run() {
-                                        cookingPot = CookingPotBlock(this@Campfire, event.block.location, plugin)
-                                    }
-                                }.runTaskLater(plugin, 1L)
-                            } else {
-                                event.player.sendActionBar {
-                                    Component.text("There is already a cooking pot!").color(TextColor.color(0xFF0000))
+                            object : BukkitRunnable() {
+                                override fun run() {
+                                    CookingPotBlock(event.block.location, plugin)
                                 }
-                            }
+                            }.runTaskLater(plugin, 1L)
                         }
 
                         Material.OAK_SAPLING -> {
@@ -257,6 +240,16 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
                 }
             }
         }
+
+        @EventHandler
+        fun onEntityPathfind(event: EntityPathfindEvent) {
+            if (event.entity is Wolf) {
+                // if the wolf is trying to pathfind into the campfire radius, cancel the pathfinding unless it is already inside the radius (e.g. fire level up)
+                if (event.loc.distance(pos) < radius && event.entity.location.distance(pos) > radius - 2) {
+                    event.isCancelled = true
+                }
+            }
+        }
     }
 
     val particleCircleTask = object : BukkitRunnable() {
@@ -290,9 +283,10 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
     val decayTask = object : BukkitRunnable() {
         override fun run() {
             if (score > 0) {
-                var amount = (-4 + level / 2)
-                if (!pos.world.isClearWeather) {
-                    amount *= 2
+                var amount = if (pos.world.isClearWeather) {
+                    -1
+                } else {
+                    -3
                 }
 
                 score = (score + amount).coerceAtLeast(0)
@@ -375,7 +369,79 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
         }
     }
 
+    val stepDayCycleTask = object : BukkitRunnable() {
+        override fun run() {
+            pos.world.time = (pos.world.time + 500) % 24000
+        }
+    }
+
+    val weatherTask = object : BukkitRunnable() {
+        override fun run() {
+            if (!started) {
+                return
+            }
+            if (!pos.world.hasStorm() && rng.nextDouble() < 0.1) {
+                pos.world.setStorm(true)
+                plugin.server.consoleSender.sendMessage { Component.text("[DEBUG] Storm started") }
+            } else if (pos.world.hasStorm() && rng.nextDouble() < 0.3) {
+                pos.world.setStorm(false)
+                plugin.server.consoleSender.sendMessage { Component.text("[DEBUG] Storm ended") }
+            }
+        }
+    }
+
+    val mobsUpkeepTask = object : BukkitRunnable() {
+        override fun run() {
+            if (!started) {
+                return
+            }
+            val mobs = pos.world.entities.filter { it is Wolf }
+            if (mobs.size > level * 2) {
+                plugin.logger.info("Removing wolf, current count: ${mobs.size}, target: ${level * 2}")
+                val toRemove = mobs.shuffled().take(mobs.size - level * 2)
+                toRemove.forEach { it.remove() }
+            } else if (mobs.size < level * 2) {
+                plugin.logger.info("Spawning wolf, current count: ${mobs.size}, target: ${level * 2}")
+
+                // spawn most be at least twice the radius away from the campfire
+                val minRadius = radius * 2
+                val maxRadius = level * 32 + 64
+
+                val spawnPos = pos.clone().add(
+                    (rng.nextDouble() * (maxRadius - minRadius) + minRadius) * if (rng.nextBoolean()) 1 else -1,
+                    0.0,
+                    (rng.nextDouble() * (maxRadius - minRadius) + minRadius) * if (rng.nextBoolean()) 1 else -1
+                )
+
+                spawnPos.y = spawnPos.world.getHighestBlockYAt(spawnPos).toDouble() + 1.0
+                val wolf = spawnPos.world.spawnEntity(spawnPos, EntityType.WOLF) as Wolf
+
+                wolf.setMetadata("persistent", org.bukkit.metadata.FixedMetadataValue(plugin, true))
+                wolf.getAttribute(Attribute.MAX_HEALTH)?.baseValue = 8.0 + level * 4.0
+                wolf.health = wolf.getAttribute(Attribute.MAX_HEALTH)?.baseValue ?: 8.0
+            }
+
+            for (mob in mobs) {
+                if (mob is Wolf) {
+                    mob.isAngry = true
+                    if (mob.target == null || mob.target!!.isDead) {
+                        mob.getNearbyEntities(15.0, 15.0, 15.0).filterIsInstance<Player>()
+                            .sortedBy { it.location.distance(mob.location) }
+                            .forEach { player ->
+                                mob.target = player
+                            }
+                    }
+
+                }
+            }
+        }
+    }
+
     init {
+        pos.world.setGameRule(GameRule.DO_MOB_SPAWNING, false)
+        pos.world.setGameRule(GameRule.DO_WEATHER_CYCLE, false)
+        pos.world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false)
+        pos.world.difficulty = Difficulty.HARD
         pos.world.loadChunk(pos.blockX shr 4, pos.blockZ shr 4)
         pos.world.entities.filter { it is ArmorStand }
             .forEach { it.remove() }
@@ -391,10 +457,16 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
 
         val treePositions = mutableListOf<Location>()
 
-        for (x in -128..128) {
-            for (z in -128..128) {
+        for (x in -257..257) {
+            for (z in -257..257) {
                 for (y in 0..20) {
                     val block = pos.clone().add(x.toDouble(), y.toDouble(), z.toDouble()).block
+
+                    if (block.x.absoluteValue == 257 || block.z.absoluteValue == 257) {
+                        block.type = Material.OAK_LOG
+                        continue
+                    }
+
                     block.type = Material.AIR
 
                     when (block.type) {
@@ -407,23 +479,26 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
                 }
                 val floor = pos.clone().add(x.toDouble(), -1.0, z.toDouble()).block
                 floor.type = Material.GRASS_BLOCK
-                if (rng.nextDouble() < 0.02) {
+                if (rng.nextDouble() < 0.02
+                    && floor.location.x.absoluteValue < 240.0 && floor.location.z.absoluteValue < 240.0
+                ) {
                     val decorationBlock = pos.clone().add(x.toDouble(), 0.0, z.toDouble()).block
                     if (decorationBlock.location.distance(pos) < 17.0 || treePositions.any { it.distance(decorationBlock.location) < 10.0 }) {
                         continue
                     }
 
                     if (decorationBlock.type != Material.CAMPFIRE) {
-                        val decorationType = when (rng.nextInt(9)) {
-                            0 -> Material.POPPY
-                            1 -> Material.DANDELION
-                            2 -> Material.AZURE_BLUET
-                            3 -> Material.OXEYE_DAISY
-                            4 -> Material.SHORT_GRASS
-                            5 -> Material.LILY_OF_THE_VALLEY
-                            6 -> Material.OAK_SAPLING
-                            7 -> Material.NOTE_BLOCK
-                            else -> Material.CORNFLOWER
+                        val decorationType = when (rng.nextInt(100)) {
+                            in 0..10 -> Material.POPPY
+                            in 11..20 -> Material.DANDELION
+                            in 21..30 -> Material.AZURE_BLUET
+                            in 31..40 -> Material.OXEYE_DAISY
+                            in 41..50 -> Material.LILY_OF_THE_VALLEY
+                            in 51..60 -> Material.CORNFLOWER
+                            in 61..72 -> Material.SHORT_GRASS
+                            in 72..98 -> Material.OAK_SAPLING
+                            in 99..100 -> Material.NOTE_BLOCK
+                            else -> Material.POPPY
                         }
 
                         when (decorationType) {
@@ -446,7 +521,13 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
         pos.block.type = Material.CAMPFIRE
 
         pos.clone().add(0.0, 0.0, 5.0).block.type = Material.CRAFTING_TABLE
-        pos.clone().add(1.0, 0.0, 5.0).block.type = Material.CHEST
+        pos.clone().add(1.0, 0.0, 5.0).block.let { chest ->
+            chest.type = Material.CHEST
+            (chest.state as Chest).inventory.addItem(
+                ItemStack.of(Material.FLINT_AND_STEEL, 1),
+            )
+        }
+
 
         score = 0
         level = 1
@@ -455,6 +536,9 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
         decayTask.runTaskTimer(plugin, 0L, 600L)
         lightningTask.runTaskTimer(plugin, 0L, 200L)
         particleCircleTask.runTaskTimer(plugin, 0L, 2L)
+        stepDayCycleTask.runTaskTimer(plugin, 0L, 150L)
+        weatherTask.runTaskTimer(plugin, 0L, 600L)
+        mobsUpkeepTask.runTaskTimer(plugin, 0L, 200L)
         createGrowTreeTask(treePositions).runTaskTimer(plugin, 0L, 1L)
     }
 
@@ -466,6 +550,13 @@ class Campfire(val pos: Location, val plugin: JavaPlugin) {
         val statusText =
             if (score > 0) "$score/100 (Level $level)" else "Campfire is out! (Level $level)"
         armorStand.customName(Component.text(statusText))
+
+        // add 0.5 so the border is centered on the block, and floor to account for when the supplied location is already centered on a block
+        pos.world.worldBorder.center = pos.clone().apply {
+            x = floor(x) + 0.5
+            z = floor(z) + 0.5
+        }
+        pos.world.worldBorder.size = level * 64.0 + 128.0 + 1.0
     }
 
     val fuelScores = mapOf(

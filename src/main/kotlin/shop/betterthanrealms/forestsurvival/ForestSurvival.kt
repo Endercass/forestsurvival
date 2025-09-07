@@ -1,29 +1,37 @@
 package shop.betterthanrealms.forestsurvival
 
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
-import org.bukkit.inventory.CampfireRecipe
-import org.bukkit.inventory.ItemStack
-import org.bukkit.inventory.Recipe
-import org.bukkit.inventory.ShapelessRecipe
+import org.bukkit.inventory.*
 import org.bukkit.plugin.java.JavaPlugin
-import shop.betterthanrealms.forestsurvival.item.MetalDust
-import shop.betterthanrealms.forestsurvival.item.OldRadio
-import shop.betterthanrealms.forestsurvival.item.Sawdust
+import shop.betterthanrealms.forestsurvival.item.*
 
 class ForestSurvival : JavaPlugin() {
     val recipes = mapOf<String, Recipe>(
-        "cooked_porkchop" to CampfireRecipe(
-            NamespacedKey.fromString("forestsurvival:cooked_porkchop")!!,
-            ItemStack.of(Material.COOKED_PORKCHOP, 1),
-            Material.PORKCHOP,
-            0.0f,
-            0
-        ),
-        "cooked_beef" to CampfireRecipe(
-            NamespacedKey.fromString("forestsurvival:cooked_beef")!!,
-            ItemStack.of(Material.COOKED_BEEF, 1),
-            Material.BEEF,
+        "bowl" to ShapedRecipe(
+            NamespacedKey.fromString("forestsurvival:bowl")!!,
+            ItemStack.of(Material.BOWL, 1)
+        )
+            .shape(
+                "   ", "D D", "DDD"
+            )
+            .setIngredient('D', RecipeChoice.ExactChoice(Sawdust(1))),
+
+        "cooking_pot" to ShapedRecipe(
+            NamespacedKey.fromString("forestsurvival:cooking_pot")!!,
+            CookingPot(1)
+        )
+            .shape(
+                "   ", "MBM", "MMM"
+            )
+            .setIngredient('M', RecipeChoice.ExactChoice(MetalDust(1)))
+            .setIngredient('B', ItemStack.of(Material.BOWL, 1)),
+
+        "cooked_wolf_meat" to CampfireRecipe(
+            NamespacedKey.fromString("forestsurvival:cooked_wolf_meat")!!,
+            CookedMeat(1, "Wolf"),
+            RecipeChoice.ExactChoice(RawMeat(1, "Wolf")),
             0.0f,
             0
         ),
@@ -46,7 +54,7 @@ class ForestSurvival : JavaPlugin() {
             .addIngredient(MetalDust(1)),
         "old_radio_metal_dust" to ShapelessRecipe(
             NamespacedKey.fromString("forestsurvival:old_radio_metal_dust")!!,
-            MetalDust(6)
+            MetalDust(2)
         )
             .addIngredient(OldRadio(1)),
     )
@@ -54,7 +62,7 @@ class ForestSurvival : JavaPlugin() {
     override fun onEnable() {
         Campfire(server.worlds[0].getBlockAt(0, 100, 0).location, this)
         server.clearRecipes()
-        
+
         recipes.forEach { (_, recipe) ->
             server.addRecipe(recipe)
         }
@@ -69,7 +77,9 @@ class ForestSurvival : JavaPlugin() {
             }
         }, this)
 
-
+        lifecycleManager.registerEventHandler(LifecycleEvents.COMMANDS) { commands ->
+            commands.registrar().register(giveItemCommand)
+        }
     }
 
     override fun onDisable() {
